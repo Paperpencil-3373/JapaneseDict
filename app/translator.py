@@ -7,6 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from .config import default_base_url, default_model
+from .formatter import is_grammar_summary
 from .models import DictionaryEntry
 
 
@@ -115,11 +116,14 @@ class OpenAICompatibleTranslator:
     def _build_payload(self, entry: DictionaryEntry) -> dict[str, object]:
         sections = []
         for section in entry.sections[:6]:
+            semantic_definitions = [
+                definition for definition in section.definitions[:4] if not is_grammar_summary(definition)
+            ]
             sections.append(
                 {
                     "title": section.title,
                     "source": section.source_name,
-                    "definitions": section.definitions[:4],
+                    "definitions": semantic_definitions,
                     "examples": section.examples[:3],
                 }
             )

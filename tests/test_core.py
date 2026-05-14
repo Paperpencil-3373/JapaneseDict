@@ -1,11 +1,10 @@
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
 from app.config import default_base_url, default_model, save_translation_settings
-from app.formatter import filename_for_term, format_markdown
+from app.formatter import filename_for_term, format_markdown, is_grammar_summary
 from app.models import DictionaryEntry, DictionarySection, SourceReference
 from app.parser import parse_kotobank_sections
 from app.providers import add_source_config, load_source_configs, toggle_source_config
@@ -32,16 +31,19 @@ class ParserTests(TestCase):
 
 
 class FormatterTests(TestCase):
-    def test_format_markdown_uses_translated_chinese(self) -> None:
+    def test_format_markdown_pairs_chinese_and_japanese_under_h3(self) -> None:
         entry = DictionaryEntry(
-            term="言葉",
-            reading="ことば",
+            term="走る",
+            reading="はしる",
             sections=[
                 DictionarySection(
-                    title="デジタル大辞泉 「言葉」の意味",
-                    source_name="デジタル大辞泉",
-                    definitions=["人が意味を伝えるために用いる表現。"],
-                    zh_definitions=["人類用來傳達意義的表達方式。"],
+                    title="精選版 日本国語大辞典 「走る」の意味",
+                    source_name="精選版 日本国語大辞典",
+                    definitions=[
+                        "〔自動詞 ラ行五（四）〕",
+                        "人や動物がすばやく移動する。",
+                    ],
+                    zh_definitions=["人或動物快速移動。"],
                 )
             ],
             sources=[SourceReference(name="Kotobank", url="https://kotobank.jp/word/test")],
@@ -50,10 +52,16 @@ class FormatterTests(TestCase):
 
         markdown = format_markdown(entry)
 
-        self.assertIn("# 言葉", markdown)
-        self.assertIn("讀音: ことば", markdown)
-        self.assertIn("人類用來傳達意義的表達方式。", markdown)
-        self.assertIn("[Kotobank](https://kotobank.jp/word/test)", markdown)
+        self.assertIn("### 語法資訊", markdown)
+        self.assertIn("- 〔自動詞 ラ行五（四）〕（來源：精選版 日本国語大辞典）", markdown)
+        self.assertIn("### 解釋 1", markdown)
+        self.assertIn("- 中文: 人或動物快速移動。", markdown)
+        self.assertIn("- 日文: 人や動物がすばやく移動する。", markdown)
+        self.assertNotIn("**日文參考摘要**", markdown)
+
+    def test_grammar_summary_detection(self) -> None:
+        self.assertTrue(is_grammar_summary("〔自動詞 ラ行五（四）〕"))
+        self.assertFalse(is_grammar_summary("人や動物がすばやく移動する。"))
 
     def test_filename_for_term(self) -> None:
         self.assertEqual(filename_for_term("言葉"), "言葉.md")
