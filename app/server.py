@@ -10,7 +10,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from .config import AppPaths, load_dotenv, save_env_settings
+from .config import AppPaths, default_base_url, default_model, load_dotenv, save_translation_settings
 from .formatter import filename_for_term, format_markdown
 from .providers import (
     LookupError,
@@ -20,7 +20,7 @@ from .providers import (
     providers_from_config,
     toggle_source_config,
 )
-from .translator import OpenAITranslator, TranslationError, translation_status
+from .translator import OpenAICompatibleTranslator, TranslationError, translation_status
 
 
 ROOT = Path(__file__).resolve().parent
@@ -56,7 +56,11 @@ def render_page(term: str = "", markdown: str = "", result_id: str = "", error: 
         <h1>JapaneseDict</h1>
         <p>輸入日文詞彙，查詢來源網站後生成繁體中文日中字典 Markdown。</p>
       </div>
-      <div class="notice {status_class}">翻譯狀態：{escape_html(status.message)}，模型：{escape_html(status.model)}</div>
+      <div class="notice {status_class}">
+        翻譯狀態：{escape_html(status.message)}，
+        Provider：{escape_html(status.provider)}，
+        模型：{escape_html(status.model)}
+      </div>
       <form method="post" action="/lookup" class="search-form">
         <input name="term" value="{escape_html(term)}" placeholder="例：言葉、走る、美しい" autocomplete="off" autofocus>
         <button type="submit">查詢並翻譯</button>
@@ -99,7 +103,9 @@ def render_settings(message: str = "", error: str = "") -> bytes:
 
     message_html = f'<div class="notice ok">{escape_html(message)}</div>' if message else ""
     error_html = f'<div class="notice error">{escape_html(error)}</div>' if error else ""
-    masked = "已儲存在 .env" if os.environ.get("OPENAI_API_KEY") else "尚未設定"
+    masked = "已儲存在 .env" if os.environ.get("TRANSLATION_API_KEY") or os.environ.get("OPENAI_API_KEY") else "尚未設定"
+    openrouter_selected = "selected" if status.provider == "openrouter" else ""
+    openai_selected = "selected" if status.provider == "openai" else ""
     return f"""<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -121,11 +127,20 @@ def render_settings(message: str = "", error: str = "") -> bytes:
       <h2>翻譯 API</h2>
       <p>目前狀態：{escape_html(status.message)}。API key：{masked}</p>
       <form method="post" action="/settings/translation" class="settings-form">
-        <label>OpenAI API key
-          <input name="api_key" type="password" placeholder="sk-...，留空會保留既有 key">
+        <label>Provider
+          <select name="provider">
+            <option value="openrouter" {openrouter_selected}>OpenRouter</option>
+            <option value="openai" {openai_selected}>OpenAI</option>
+          </select>
+        </label>
+        <label>API key
+          <input name="api_key" type="password" placeholder="OpenRouter 或 OpenAI key；留空會保留既有 key">
         </label>
         <label>模型
-          <input name="model" value="{escape_html(status.model)}" placeholder="gpt-5-mini">
+          <input name="model" value="{escape_html(status.model)}" placeholder="OpenRouter 例：openai/gpt-4o-mini">
+        </label>
+        <label>Responses API endpoint
+          <input name="base_url" value="{escape_html(status.base_url)}" placeholder="https://openrouter.ai/api/v1/responses">
         </label>
         <button type="submit">儲存翻譯設定</button>
       </form>
@@ -169,7 +184,7 @@ def escape_html(value: str) -> str:
 
 
 class JapaneseDictHandler(BaseHTTPRequestHandler):
-    server_version = "JapaneseDict/0.2"
+    server_version = "JapaneseDict/0.3"
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
@@ -217,12 +232,12 @@ class JapaneseDictHandler(BaseHTTPRequestHandler):
         try:
             entry = lookup_all(term, providers_from_config(PATHS.sources))
             note = ""
-            translator = OpenAITranslator()
+            translator = OpenAICompatibleTranslator()
             if translator.enabled:
                 entry = translator.translate_entry(entry)
-                note = f"中文翻譯由 OpenAI 模型 {translator.model} 產生。"
+                note = f"中文翻譯由 {translator.provider} 模型 {translator.model} 產生。"
             else:
-                note = "尚未設定 OPENAI_API_KEY，因此本次只保留中文欄位與日文摘要。請到設定頁啟用翻譯。"
+                note = "尚未設定翻譯 API key，因此本次只保留中文欄位與日文摘要。請到設定頁啟用翻譯。"
             markdown = format_markdown(entry, translation_note=note)
             result_id = uuid.uuid4().hex
             RESULTS[result_id] = (filename_for_term(entry.term), markdown)
@@ -252,13 +267,19 @@ class JapaneseDictHandler(BaseHTTPRequestHandler):
 
     def handle_translation_settings(self) -> None:
         form = self.form_data()
+        provider = form.get("provider", ["openrouter"])[0].strip() or "openrouter"
         api_key = form.get("api_key", [""])[0]
-        model = form.get("model", ["gpt-5-mini"])[0]
-        save_env_settings(PATHS.env, api_key, model)
-        load_dotenv(PATHS.env)
+        model = form.get("model", [default_model(provider)])[0].strip() or default_model(provider)
+        base_url = form.get("base_url", [default_base_url(provider)])[0].strip() or default_base_url(provider)
+
+        save_translation_settings(PATHS.env, provider, api_key, model, base_url)
+        os.environ["TRANSLATION_PROVIDER"] = provider
+        os.environ["TRANSLATION_MODEL"] = model
+        os.environ["TRANSLATION_BASE_URL"] = base_url
         if api_key.strip():
-            os.environ["OPENAI_API_KEY"] = api_key.strip()
-        os.environ["OPENAI_MODEL"] = model.strip() or "gpt-5-mini"
+            os.environ["TRANSLATION_API_KEY"] = api_key.strip()
+        elif PATHS.env.exists():
+            load_dotenv(PATHS.env)
         self.respond_html(render_settings(message="已儲存翻譯設定。下一次查詢會使用新的設定。"))
 
     def serve_static(self, path: str) -> None:

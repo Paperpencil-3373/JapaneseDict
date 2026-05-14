@@ -29,17 +29,42 @@ def load_dotenv(path: Path) -> None:
             os.environ[key] = value
 
 
-def save_env_settings(path: Path, api_key: str, model: str) -> None:
+def env_value(path: Path, key: str) -> str:
+    if not path.exists():
+        return ""
+    prefix = f"{key}="
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if line.startswith(prefix):
+            return line.removeprefix(prefix).strip().strip('"').strip("'")
+    return ""
+
+
+def save_translation_settings(path: Path, provider: str, api_key: str, model: str, base_url: str) -> None:
+    provider = provider.strip() or "openrouter"
+    model = model.strip() or default_model(provider)
+    base_url = base_url.strip() or default_base_url(provider)
+
+    existing_key = env_value(path, "TRANSLATION_API_KEY") or env_value(path, "OPENAI_API_KEY")
+    key_to_save = api_key.strip() or existing_key
+
     lines = [
         "# Local JapaneseDict settings. Do not commit this file.",
-        f"OPENAI_MODEL={model.strip() or 'gpt-5-mini'}",
+        f"TRANSLATION_PROVIDER={provider}",
+        f"TRANSLATION_MODEL={model}",
+        f"TRANSLATION_BASE_URL={base_url}",
     ]
-    if api_key.strip():
-        lines.append(f"OPENAI_API_KEY={api_key.strip()}")
-    elif path.exists():
-        current = path.read_text(encoding="utf-8")
-        for line in current.splitlines():
-            if line.startswith("OPENAI_API_KEY="):
-                lines.append(line)
-                break
+    if key_to_save:
+        lines.append(f"TRANSLATION_API_KEY={key_to_save}")
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def default_base_url(provider: str) -> str:
+    if provider == "openrouter":
+        return "https://openrouter.ai/api/v1/responses"
+    return "https://api.openai.com/v1/responses"
+
+
+def default_model(provider: str) -> str:
+    if provider == "openrouter":
+        return "openai/gpt-4o-mini"
+    return "gpt-5-mini"

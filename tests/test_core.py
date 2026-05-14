@@ -1,12 +1,15 @@
+import os
 from datetime import datetime, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, main
 
+from app.config import default_base_url, default_model, save_translation_settings
 from app.formatter import filename_for_term, format_markdown
 from app.models import DictionaryEntry, DictionarySection, SourceReference
 from app.parser import parse_kotobank_sections
 from app.providers import add_source_config, load_source_configs, toggle_source_config
+from app.translator import OpenAICompatibleTranslator
 
 
 class ParserTests(TestCase):
@@ -69,6 +72,41 @@ class SourceConfigTests(TestCase):
 
             toggle_source_config(path, len(configs) - 1)
             self.assertFalse(load_source_configs(path)[-1].enabled)
+
+
+class TranslationConfigTests(TestCase):
+    def test_openrouter_defaults(self) -> None:
+        self.assertEqual(default_base_url("openrouter"), "https://openrouter.ai/api/v1/responses")
+        self.assertEqual(default_model("openrouter"), "openai/gpt-4o-mini")
+
+    def test_save_translation_settings(self) -> None:
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / ".env"
+            save_translation_settings(
+                path,
+                provider="openrouter",
+                api_key="sk-or-test",
+                model="openai/gpt-4o-mini",
+                base_url="https://openrouter.ai/api/v1/responses",
+            )
+
+            content = path.read_text(encoding="utf-8")
+            self.assertIn("TRANSLATION_PROVIDER=openrouter", content)
+            self.assertIn("TRANSLATION_API_KEY=sk-or-test", content)
+
+    def test_openrouter_headers(self) -> None:
+        translator = OpenAICompatibleTranslator(
+            provider="openrouter",
+            api_key="sk-or-test",
+            model="openai/gpt-4o-mini",
+            base_url="https://openrouter.ai/api/v1/responses",
+        )
+
+        headers = translator._headers()
+
+        self.assertEqual(headers["Authorization"], "Bearer sk-or-test")
+        self.assertEqual(headers["HTTP-Referer"], "http://127.0.0.1:8000")
+        self.assertEqual(headers["X-Title"], "JapaneseDict")
 
 
 if __name__ == "__main__":

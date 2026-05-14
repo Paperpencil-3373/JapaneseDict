@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from .config import default_base_url, default_model
 from .models import DictionaryEntry
 
 
@@ -18,20 +19,50 @@ class TranslationStatus:
     enabled: bool
     provider: str
     model: str
+    base_url: str
     message: str
 
 
+def current_provider() -> str:
+    return os.environ.get("TRANSLATION_PROVIDER", "openrouter").strip() or "openrouter"
+
+
+def current_model() -> str:
+    provider = current_provider()
+    return os.environ.get("TRANSLATION_MODEL") or os.environ.get("OPENAI_MODEL") or default_model(provider)
+
+
+def current_base_url() -> str:
+    provider = current_provider()
+    return os.environ.get("TRANSLATION_BASE_URL") or default_base_url(provider)
+
+
+def current_api_key() -> str:
+    return os.environ.get("TRANSLATION_API_KEY") or os.environ.get("OPENAI_API_KEY", "")
+
+
 def translation_status() -> TranslationStatus:
-    model = os.environ.get("OPENAI_MODEL", "gpt-5-mini")
-    if os.environ.get("OPENAI_API_KEY"):
-        return TranslationStatus(True, "OpenAI Responses API", model, "已啟用")
-    return TranslationStatus(False, "OpenAI Responses API", model, "未設定 OPENAI_API_KEY")
+    provider = current_provider()
+    model = current_model()
+    base_url = current_base_url()
+    if current_api_key():
+        return TranslationStatus(True, provider, model, base_url, "已啟用")
+    return TranslationStatus(False, provider, model, base_url, "未設定翻譯 API key")
 
 
-class OpenAITranslator:
-    def __init__(self, api_key: str | None = None, model: str | None = None, timeout_seconds: int = 45) -> None:
-        self.api_key = api_key or os.environ.get("OPENAI_API_KEY", "")
-        self.model = model or os.environ.get("OPENAI_MODEL", "gpt-5-mini")
+class OpenAICompatibleTranslator:
+    def __init__(
+        self,
+        api_key: str | None = None,
+        provider: str | None = None,
+        model: str | None = None,
+        base_url: str | None = None,
+        timeout_seconds: int = 45,
+    ) -> None:
+        self.provider = provider or current_provider()
+        self.api_key = api_key or current_api_key()
+        self.model = model or current_model()
+        self.base_url = base_url or current_base_url()
         self.timeout_seconds = timeout_seconds
 
     @property
@@ -43,12 +74,9 @@ class OpenAITranslator:
             return entry
 
         request = Request(
-            "https://api.openai.com/v1/responses",
+            self.base_url,
             data=json.dumps(self._build_payload(entry)).encode("utf-8"),
-            headers={
-                "Authorization": f"Bearer {self.api_key}",
-                "Content-Type": "application/json",
-            },
+            headers=self._headers(),
             method="POST",
         )
         try:
@@ -56,13 +84,13 @@ class OpenAITranslator:
                 data = json.loads(response.read().decode("utf-8"))
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")
-            raise TranslationError(f"OpenAI 翻譯失敗：HTTP {exc.code} {detail[:240]}") from exc
+            raise TranslationError(f"{self.provider} 翻譯失敗：HTTP {exc.code} {detail[:240]}") from exc
         except (URLError, TimeoutError) as exc:
-            raise TranslationError(f"OpenAI 翻譯連線失敗：{exc}") from exc
+            raise TranslationError(f"{self.provider} 翻譯連線失敗：{exc}") from exc
 
         text = _extract_output_text(data)
         if not text:
-            raise TranslationError("OpenAI 沒有回傳可用翻譯。")
+            raise TranslationError(f"{self.provider} 沒有回傳可用翻譯。")
 
         translated = json.loads(text)
         for section, translated_section in zip(entry.sections, translated.get("sections", [])):
@@ -73,6 +101,16 @@ class OpenAITranslator:
                 str(item).strip() for item in translated_section.get("examples", []) if str(item).strip()
             ]
         return entry
+
+    def _headers(self) -> dict[str, str]:
+        headers = {
+            "Authorization": f"Bearer {self.api_key}",
+            "Content-Type": "application/json",
+        }
+        if self.provider == "openrouter":
+            headers["HTTP-Referer"] = "http://127.0.0.1:8000"
+            headers["X-Title"] = "JapaneseDict"
+        return headers
 
     def _build_payload(self, entry: DictionaryEntry) -> dict[str, object]:
         sections = []
@@ -125,6 +163,9 @@ class OpenAITranslator:
                 }
             },
         }
+
+
+OpenAITranslator = OpenAICompatibleTranslator
 
 
 def _extract_output_text(data: dict[str, object]) -> str:
