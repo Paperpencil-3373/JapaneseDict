@@ -22,9 +22,10 @@ http://127.0.0.1:8000
 
 - Local web interface in Traditional Chinese.
 - Kotobank-first lookup.
+- OpenAI-powered Japanese-to-Traditional-Chinese translation when an API key is configured.
 - Markdown preview and download.
 - Source attribution with links.
-- Optional custom source configuration through `sources.json`.
+- Custom source configuration through the Settings page or `sources.json`.
 - Standard-library implementation; no Python package installation required.
 
 ## Project Layout
@@ -48,11 +49,19 @@ third-party pages. Generated Markdown includes source names and URLs.
 
 ## Custom Sources
 
-Copy `sources.example.json` to `sources.json`, enable a source, and adjust its
-URL template. Available placeholders:
+Open `http://127.0.0.1:8000/settings` and add sources from the UI. The app
+creates `sources.json` automatically. You can also edit it manually. Available
+placeholders:
 
 - `{term}`: URL-encoded lookup term
 - `{raw_term}`: original lookup term
 
 Kotobank always runs first. Custom sources use a generic HTML parser, so quality
 depends on the target page structure.
+
+## Translation
+
+Open `http://127.0.0.1:8000/settings` and save an OpenAI API key. The app stores
+local settings in `.env`, which is ignored by git. Without a key, Markdown still
+shows the source summaries, but Chinese translation fields will explain that
+translation is not enabled.

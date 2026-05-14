@@ -27,6 +27,18 @@ body {
   padding: 40px 0;
 }
 
+.top-nav {
+  display: flex;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.top-nav a {
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+}
+
 .lookup {
   display: grid;
   gap: 20px;
@@ -110,6 +122,18 @@ button:hover,
   background: #fff7f7;
 }
 
+.notice.ok {
+  color: #185c3d;
+  border-color: #a8d5bd;
+  background: #f2fbf6;
+}
+
+.notice.warn {
+  color: #795000;
+  border-color: #e3c981;
+  background: #fff9e8;
+}
+
 .result {
   margin-top: 20px;
   padding: 24px;
@@ -142,6 +166,56 @@ pre {
   line-height: 1.6;
 }
 
+.settings-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.settings-form label {
+  display: grid;
+  gap: 6px;
+  color: var(--muted);
+  font-weight: 650;
+}
+
+.settings-form .checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.settings-form .checkbox input {
+  min-height: auto;
+  width: auto;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 16px;
+  font-size: 14px;
+}
+
+th,
+td {
+  padding: 10px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+code,
+.path-label {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+button.small {
+  min-height: 34px;
+  padding: 0 12px;
+}
+
 @media (max-width: 680px) {
   .shell {
     width: min(100% - 20px, 1120px);
@@ -164,4 +238,3 @@ pre {
     width: 100%;
   }
 }
-

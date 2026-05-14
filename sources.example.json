@@ -4,6 +4,11 @@
       "name": "Weblio",
       "enabled": false,
       "url_template": "https://www.weblio.jp/content/{term}"
+    },
+    {
+      "name": "Example Search",
+      "enabled": false,
+      "url_template": "https://example.com/search?q={term}"
     }
   ]
 }

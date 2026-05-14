@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import sys
 import uuid
 from http import HTTPStatus
@@ -9,14 +10,23 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from .config import AppPaths, load_dotenv, save_env_settings
 from .formatter import filename_for_term, format_markdown
-from .providers import KotobankProvider, LookupError, load_configured_providers, lookup_all
+from .providers import (
+    LookupError,
+    add_source_config,
+    load_source_configs,
+    lookup_all,
+    providers_from_config,
+    toggle_source_config,
+)
+from .translator import OpenAITranslator, TranslationError, translation_status
 
 
 ROOT = Path(__file__).resolve().parent
-STATIC_ROOT = ROOT / "static"
+PATHS = AppPaths(root=ROOT.parent, static=ROOT / "static", sources=ROOT.parent / "sources.json", env=ROOT.parent / ".env")
+load_dotenv(PATHS.env)
 RESULTS: dict[str, tuple[str, str]] = {}
-PROVIDERS = [KotobankProvider(), *load_configured_providers(ROOT.parent / "sources.json")]
 
 
 def render_page(term: str = "", markdown: str = "", result_id: str = "", error: str = "") -> bytes:
@@ -25,6 +35,8 @@ def render_page(term: str = "", markdown: str = "", result_id: str = "", error: 
     download_html = (
         f'<a class="button secondary" href="/download/{result_id}">下載 Markdown</a>' if result_id else ""
     )
+    status = translation_status()
+    status_class = "ok" if status.enabled else "warn"
     return f"""<!doctype html>
 <html lang="zh-Hant">
 <head>
@@ -35,14 +47,19 @@ def render_page(term: str = "", markdown: str = "", result_id: str = "", error: 
 </head>
 <body>
   <main class="shell">
+    <nav class="top-nav">
+      <a href="/">查詢</a>
+      <a href="/settings">設定</a>
+    </nav>
     <section class="lookup">
       <div>
         <h1>JapaneseDict</h1>
-        <p>輸入日文詞彙，生成整理過的日中字典 Markdown。</p>
+        <p>輸入日文詞彙，查詢來源網站後生成繁體中文日中字典 Markdown。</p>
       </div>
+      <div class="notice {status_class}">翻譯狀態：{escape_html(status.message)}，模型：{escape_html(status.model)}</div>
       <form method="post" action="/lookup" class="search-form">
         <input name="term" value="{escape_html(term)}" placeholder="例：言葉、走る、美しい" autocomplete="off" autofocus>
-        <button type="submit">查詢</button>
+        <button type="submit">查詢並翻譯</button>
       </form>
       {error_html}
     </section>
@@ -52,6 +69,89 @@ def render_page(term: str = "", markdown: str = "", result_id: str = "", error: 
         {download_html}
       </div>
       <pre>{preview or "查詢結果會顯示在這裡。"}</pre>
+    </section>
+  </main>
+</body>
+</html>""".encode("utf-8")
+
+
+def render_settings(message: str = "", error: str = "") -> bytes:
+    configs = load_source_configs(PATHS.sources)
+    status = translation_status()
+    rows = []
+    for index, config in enumerate(configs):
+        enabled = "啟用" if config.enabled else "停用"
+        rows.append(
+            f"""
+            <tr>
+              <td>{escape_html(config.name)}</td>
+              <td><code>{escape_html(config.url_template)}</code></td>
+              <td>{enabled}</td>
+              <td>
+                <form method="post" action="/settings/toggle-source">
+                  <input type="hidden" name="index" value="{index}">
+                  <button class="small" type="submit">切換</button>
+                </form>
+              </td>
+            </tr>
+            """
+        )
+
+    message_html = f'<div class="notice ok">{escape_html(message)}</div>' if message else ""
+    error_html = f'<div class="notice error">{escape_html(error)}</div>' if error else ""
+    masked = "已儲存在 .env" if os.environ.get("OPENAI_API_KEY") else "尚未設定"
+    return f"""<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>JapaneseDict 設定</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <main class="shell">
+    <nav class="top-nav">
+      <a href="/">查詢</a>
+      <a href="/settings">設定</a>
+    </nav>
+    <section class="lookup">
+      <h1>設定</h1>
+      {message_html}
+      {error_html}
+      <h2>翻譯 API</h2>
+      <p>目前狀態：{escape_html(status.message)}。API key：{masked}</p>
+      <form method="post" action="/settings/translation" class="settings-form">
+        <label>OpenAI API key
+          <input name="api_key" type="password" placeholder="sk-...，留空會保留既有 key">
+        </label>
+        <label>模型
+          <input name="model" value="{escape_html(status.model)}" placeholder="gpt-5-mini">
+        </label>
+        <button type="submit">儲存翻譯設定</button>
+      </form>
+    </section>
+    <section class="result">
+      <div class="result-header">
+        <h2>搜尋來源</h2>
+        <span class="path-label">{escape_html(str(PATHS.sources))}</span>
+      </div>
+      <p>Kotobank 會固定優先查詢。下方可新增其他來源；新增後會自動建立或更新 sources.json。</p>
+      <table>
+        <thead><tr><th>名稱</th><th>URL 模板</th><th>狀態</th><th>操作</th></tr></thead>
+        <tbody>{''.join(rows)}</tbody>
+      </table>
+      <form method="post" action="/settings/add-source" class="settings-form">
+        <label>來源名稱
+          <input name="name" placeholder="例：Weblio">
+        </label>
+        <label>URL 模板
+          <input name="url_template" placeholder="https://www.weblio.jp/content/{{term}}">
+        </label>
+        <label class="checkbox">
+          <input name="enabled" type="checkbox" checked> 啟用此來源
+        </label>
+        <button type="submit">新增來源</button>
+      </form>
     </section>
   </main>
 </body>
@@ -69,12 +169,15 @@ def escape_html(value: str) -> str:
 
 
 class JapaneseDictHandler(BaseHTTPRequestHandler):
-    server_version = "JapaneseDict/0.1"
+    server_version = "JapaneseDict/0.2"
 
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         if parsed.path == "/":
             self.respond_html(render_page())
+            return
+        if parsed.path == "/settings":
+            self.respond_html(render_settings())
             return
         if parsed.path.startswith("/static/"):
             self.serve_static(parsed.path)
@@ -89,27 +192,79 @@ class JapaneseDictHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
-        if parsed.path != "/lookup":
-            self.send_error(HTTPStatus.NOT_FOUND, "Not found")
+        if parsed.path == "/lookup":
+            self.handle_lookup()
             return
+        if parsed.path == "/settings/add-source":
+            self.handle_add_source()
+            return
+        if parsed.path == "/settings/toggle-source":
+            self.handle_toggle_source()
+            return
+        if parsed.path == "/settings/translation":
+            self.handle_translation_settings()
+            return
+        self.send_error(HTTPStatus.NOT_FOUND, "Not found")
 
+    def form_data(self) -> dict[str, list[str]]:
         length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length).decode("utf-8", errors="replace")
-        term = parse_qs(body).get("term", [""])[0].strip()
+        return parse_qs(body)
 
+    def handle_lookup(self) -> None:
+        form = self.form_data()
+        term = form.get("term", [""])[0].strip()
         try:
-            entry = lookup_all(term, PROVIDERS)
-            markdown = format_markdown(entry)
+            entry = lookup_all(term, providers_from_config(PATHS.sources))
+            note = ""
+            translator = OpenAITranslator()
+            if translator.enabled:
+                entry = translator.translate_entry(entry)
+                note = f"中文翻譯由 OpenAI 模型 {translator.model} 產生。"
+            else:
+                note = "尚未設定 OPENAI_API_KEY，因此本次只保留中文欄位與日文摘要。請到設定頁啟用翻譯。"
+            markdown = format_markdown(entry, translation_note=note)
             result_id = uuid.uuid4().hex
             RESULTS[result_id] = (filename_for_term(entry.term), markdown)
             self.respond_html(render_page(term=term, markdown=markdown, result_id=result_id))
-        except LookupError as exc:
+        except (LookupError, TranslationError, json.JSONDecodeError) as exc:
             self.respond_html(render_page(term=term, error=str(exc)))
+
+    def handle_add_source(self) -> None:
+        form = self.form_data()
+        name = form.get("name", [""])[0].strip()
+        url_template = form.get("url_template", [""])[0].strip()
+        enabled = "enabled" in form
+        if not name or not url_template or "{term}" not in url_template:
+            self.respond_html(render_settings(error="來源名稱與 URL 模板必填，且 URL 模板需包含 {term}。"))
+            return
+        add_source_config(PATHS.sources, name, url_template, enabled)
+        self.respond_html(render_settings(message="已新增來源。下一次查詢會套用最新設定。"))
+
+    def handle_toggle_source(self) -> None:
+        form = self.form_data()
+        try:
+            index = int(form.get("index", ["-1"])[0])
+            toggle_source_config(PATHS.sources, index)
+            self.respond_html(render_settings(message="已切換來源狀態。"))
+        except (ValueError, LookupError) as exc:
+            self.respond_html(render_settings(error=str(exc)))
+
+    def handle_translation_settings(self) -> None:
+        form = self.form_data()
+        api_key = form.get("api_key", [""])[0]
+        model = form.get("model", ["gpt-5-mini"])[0]
+        save_env_settings(PATHS.env, api_key, model)
+        load_dotenv(PATHS.env)
+        if api_key.strip():
+            os.environ["OPENAI_API_KEY"] = api_key.strip()
+        os.environ["OPENAI_MODEL"] = model.strip() or "gpt-5-mini"
+        self.respond_html(render_settings(message="已儲存翻譯設定。下一次查詢會使用新的設定。"))
 
     def serve_static(self, path: str) -> None:
         relative = path.removeprefix("/static/").replace("/", "\\")
-        target = (STATIC_ROOT / relative).resolve()
-        if STATIC_ROOT.resolve() not in target.parents and target != STATIC_ROOT.resolve():
+        target = (PATHS.static / relative).resolve()
+        if PATHS.static.resolve() not in target.parents and target != PATHS.static.resolve():
             self.send_error(HTTPStatus.FORBIDDEN, "Forbidden")
             return
         if not target.is_file():

@@ -9,3 +9,4 @@ dist/
 build/
 downloads/
 sources.json
+.env
