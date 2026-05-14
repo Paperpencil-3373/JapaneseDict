@@ -1,0 +1,9 @@
+{
+  "sources": [
+    {
+      "name": "Weblio",
+      "enabled": false,
+      "url_template": "https://www.weblio.jp/content/{term}"
+    }
+  ]
+}

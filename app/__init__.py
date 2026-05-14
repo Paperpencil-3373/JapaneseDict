@@ -1,0 +1,2 @@
+"""JapaneseDict application package."""
+
